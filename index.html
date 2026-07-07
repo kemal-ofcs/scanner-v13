@@ -173,6 +173,77 @@
       color: #999;
       font-size: 12px;
     }
+
+    .hasil-utama {
+      margin: 16px 0;
+      padding: 18px;
+      border-radius: 16px;
+      border: 2px solid #d1d5db;
+      background: #f9fafb;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+    
+    .hasil-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #6b7280;
+      margin-bottom: 8px;
+    }
+    
+    .hasil-judul {
+      font-size: 24px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    
+    .hasil-detail {
+      font-size: 16px;
+      line-height: 1.5;
+    }
+    
+    .hasil-waktu {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #6b7280;
+    }
+    
+    .hasil-utama.sukses {
+      background: #ecfdf5;
+      border-color: #10b981;
+    }
+    
+    .hasil-utama.sukses .hasil-judul {
+      color: #047857;
+    }
+    
+    .hasil-utama.gagal {
+      background: #fef2f2;
+      border-color: #ef4444;
+    }
+    
+    .hasil-utama.gagal .hasil-judul {
+      color: #b91c1c;
+    }
+    
+    .hasil-utama.peringatan {
+      background: #fffbeb;
+      border-color: #f59e0b;
+    }
+    
+    .hasil-utama.peringatan .hasil-judul {
+      color: #b45309;
+    }
+    
+    .hasil-utama.proses {
+      background: #eff6ff;
+      border-color: #3b82f6;
+    }
+    
+    .hasil-utama.proses .hasil-judul {
+      color: #1d4ed8;
+    }
   </style>
 </head>
 
@@ -193,6 +264,13 @@
     <button id="btnStopCamera" class="danger" onclick="hentikanKamera()" disabled>
       Hentikan Kamera
     </button>
+
+    <div id="hasilUtama" class="hasil-utama netral">
+      <div class="hasil-label">HASIL SCAN TERAKHIR</div>
+      <div id="hasilJudul" class="hasil-judul">Scanner siap digunakan</div>
+      <div id="hasilDetail" class="hasil-detail">Arahkan kamera ke QR Code.</div>
+      <div id="hasilWaktu" class="hasil-waktu">-</div>
+    </div>
 
     <div class="small">
       Izinkan akses kamera saat browser meminta izin. Untuk HP, gunakan Chrome/Edge terbaru.
@@ -230,144 +308,240 @@
 
   <script>
     const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzQS550g1_bfYieay3xjpcgecusyTFoD_IJSurOhNY4FnE58Pm5ant_AoKhg8vwWPwf9A/exec";
-
+  
     let html5QrCode = null;
-    let sedangMemproses = false;
+    let sedangProsesScan = false;
+    let qrTerakhir = "";
+    let waktuScanTerakhir = 0;
+    let jedaScanMs = 3000;
     let callbackCounter = 0;
-
+  
     function tampilkanLoading(pesan) {
       const hasilBox = document.getElementById("hasilScan");
       hasilBox.className = "result loading";
-      hasilBox.innerHTML = pesan || "Sedang memproses...";
+      hasilBox.innerHTML = escapeHtml(pesan || "Sedang memproses...");
     }
-
+  
     function tampilkanError(pesan) {
       const hasilBox = document.getElementById("hasilScan");
       hasilBox.className = "result failed";
       hasilBox.innerHTML = "<b>Error:</b><br>" + escapeHtml(String(pesan || ""));
+  
+      tampilkanHasilUtama(
+        "gagal",
+        "❌ Terjadi Error",
+        String(pesan || "Terjadi error.")
+      );
     }
-
+  
     function tampilkanHasil(hasil) {
       const hasilBox = document.getElementById("hasilScan");
-
-      const pesan = hasil && hasil.pesan ? hasil.pesan : "Tidak ada pesan dari server.";
-      const status = hasil && hasil.status ? hasil.status : "-";
-      const id = hasil && hasil.id ? hasil.id : "-";
-      const sumber = hasil && hasil.sumber ? hasil.sumber : "-";
-
+  
+      const pesan = hasil && hasil.pesan ? String(hasil.pesan) : "Tidak ada pesan dari server.";
+      const status = hasil && hasil.status ? String(hasil.status) : "-";
+      const id = hasil && hasil.id ? String(hasil.id) : "-";
+      const sumber = hasil && hasil.sumber ? String(hasil.sumber) : "-";
+  
       const pesanLower = pesan.toLowerCase();
-
-      if (pesanLower.indexOf("berhasil") !== -1) {
-        hasilBox.className = "result success";
-      } else if (
-        pesanLower.indexOf("ditolak") !== -1 ||
-        pesanLower.indexOf("gagal") !== -1 ||
-        pesanLower.indexOf("tidak valid") !== -1 ||
-        pesanLower.indexOf("nonaktif") !== -1 ||
-        pesanLower.indexOf("belum dibuka") !== -1 ||
-        pesanLower.indexOf("sudah ditutup") !== -1
+      const statusLower = status.toLowerCase();
+  
+      let classResult = "result warning";
+      let tipeUtama = "peringatan";
+      let judulUtama = "⚠️ Scan Diproses";
+  
+      if (
+        pesanLower.includes("berhasil") &&
+        !pesanLower.includes("ditolak") &&
+        !pesanLower.includes("gagal")
       ) {
-        hasilBox.className = "result failed";
-      } else {
-        hasilBox.className = "result warning";
+        classResult = "result success";
+        tipeUtama = "sukses";
+        judulUtama = "✅ Scan Berhasil";
       }
-
+  
+      if (
+        pesanLower.includes("ditolak") ||
+        pesanLower.includes("gagal") ||
+        pesanLower.includes("tidak valid") ||
+        pesanLower.includes("nonaktif") ||
+        statusLower === "gagal" ||
+        statusLower === "error"
+      ) {
+        classResult = "result failed";
+        tipeUtama = "gagal";
+        judulUtama = "❌ Scan Ditolak";
+      }
+  
+      if (
+        pesanLower.includes("belum dibuka") ||
+        pesanLower.includes("sudah ditutup") ||
+        pesanLower.includes("scan ketiga")
+      ) {
+        classResult = "result warning";
+        tipeUtama = "peringatan";
+        judulUtama = "⚠️ Scan Tidak Diterima";
+      }
+  
+      hasilBox.className = classResult;
       hasilBox.innerHTML =
         "<b>Status:</b> " + escapeHtml(status) + "<br>" +
         "<b>ID:</b> " + escapeHtml(id) + "<br>" +
         "<b>Sumber:</b> " + escapeHtml(sumber) + "<br>" +
         "<b>Pesan:</b><br>" + escapeHtml(pesan);
+  
+      tampilkanHasilUtama(
+        tipeUtama,
+        judulUtama,
+        "ID: " + id + " | " + pesan
+      );
     }
-
+  
+    function tampilkanHasilUtama(tipe, judul, detail) {
+      const box = document.getElementById("hasilUtama");
+      const hasilJudul = document.getElementById("hasilJudul");
+      const hasilDetail = document.getElementById("hasilDetail");
+      const hasilWaktu = document.getElementById("hasilWaktu");
+  
+      box.className = "hasil-utama " + tipe;
+      hasilJudul.textContent = judul;
+      hasilDetail.textContent = detail;
+      hasilWaktu.textContent = "Waktu: " + new Date().toLocaleString("id-ID");
+  
+      box.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
+    }
+  
     function prosesScanManual() {
       const qrText = document.getElementById("qrText").value.trim();
-      prosesQrText(qrText);
+      prosesQrText(qrText, "manual");
     }
-
-    function prosesQrText(qrText) {
+  
+    function prosesQrText(qrText, sumberInput) {
       qrText = String(qrText || "").trim();
-
+  
       if (!qrText) {
         tampilkanError("QR Text masih kosong.");
         return;
       }
-
-      if (sedangMemproses) {
+  
+      if (sedangProsesScan) {
+        tampilkanHasilUtama(
+          "peringatan",
+          "⚠️ Scanner Sedang Memproses",
+          "Tunggu beberapa detik sebelum scan berikutnya."
+        );
         return;
       }
-
-      sedangMemproses = true;
+  
+      const sekarang = Date.now();
+  
+      if (
+        sumberInput === "kamera" &&
+        qrText === qrTerakhir &&
+        (sekarang - waktuScanTerakhir) < jedaScanMs
+      ) {
+        return;
+      }
+  
+      sedangProsesScan = true;
+      qrTerakhir = qrText;
+      waktuScanTerakhir = sekarang;
+  
+      document.getElementById("qrText").value = qrText;
+  
       tampilkanLoading("QR terbaca. Sedang mengirim ke server...");
-
+  
+      tampilkanHasilUtama(
+        "proses",
+        "⏳ Memproses Scan",
+        "QR terbaca. Sedang mengirim data ke sistem..."
+      );
+  
       panggilApiScanner(qrText)
         .then(function(hasil) {
-          sedangMemproses = false;
           tampilkanHasil(hasil);
         })
         .catch(function(error) {
-          sedangMemproses = false;
           tampilkanError(error.message || error);
+        })
+        .finally(function() {
+          setTimeout(function() {
+            sedangProsesScan = false;
+          }, jedaScanMs);
         });
     }
-
+  
     function panggilApiScanner(qrText) {
       return new Promise(function(resolve, reject) {
         if (!WEB_APP_URL || WEB_APP_URL.indexOf("ISI_WEB_APP_URL") !== -1) {
           reject(new Error("WEB_APP_URL belum diisi."));
           return;
         }
-
+  
         callbackCounter++;
         const callbackName = "scannerCallback_" + Date.now() + "_" + callbackCounter;
-
-        window[callbackName] = function(hasil) {
-          resolve(hasil);
-
-          const script = document.getElementById(callbackName);
-          if (script) {
-            script.remove();
-          }
-
-          try {
-            delete window[callbackName];
-          } catch (e) {
-            window[callbackName] = undefined;
-          }
-        };
-
+  
         const script = document.createElement("script");
         script.id = callbackName;
-
+  
+        const timeout = setTimeout(function() {
+          cleanup();
+          reject(new Error("Server terlalu lama merespons. Coba ulangi scan."));
+        }, 15000);
+  
+        function cleanup() {
+          clearTimeout(timeout);
+  
+          if (window[callbackName]) {
+            delete window[callbackName];
+          }
+  
+          if (script && script.parentNode) {
+            script.parentNode.removeChild(script);
+          }
+        }
+  
+        window[callbackName] = function(hasil) {
+          cleanup();
+          resolve(hasil);
+        };
+  
         const url =
           WEB_APP_URL +
           "?action=scanner_api" +
           "&qr=" + encodeURIComponent(qrText) +
           "&callback=" + encodeURIComponent(callbackName);
-
+  
         script.src = url;
-
+  
         script.onerror = function() {
-          reject(new Error("Gagal menghubungi Apps Script API."));
-          const oldScript = document.getElementById(callbackName);
-          if (oldScript) {
-            oldScript.remove();
-          }
+          cleanup();
+          reject(new Error("Gagal menghubungi Apps Script. Cek internet atau Web App URL."));
         };
-
+  
         document.body.appendChild(script);
       });
     }
-
+  
     function mulaiKamera() {
       const btnStart = document.getElementById("btnStartCamera");
       const btnStop = document.getElementById("btnStopCamera");
-
+  
       btnStart.disabled = true;
       btnStart.innerText = "Membuka Kamera...";
+  
       tampilkanLoading("Membuka kamera. Silakan izinkan akses kamera.");
-
+  
+      tampilkanHasilUtama(
+        "proses",
+        "📷 Membuka Kamera",
+        "Silakan izinkan akses kamera dari browser."
+      );
+  
       html5QrCode = new Html5Qrcode("reader");
-
+  
       const config = {
         fps: 10,
         qrbox: {
@@ -375,17 +549,12 @@
           height: 250
         }
       };
-
+  
       html5QrCode.start(
         { facingMode: "environment" },
         config,
         function(decodedText) {
-          if (sedangMemproses) {
-            return;
-          }
-
-          document.getElementById("qrText").value = decodedText;
-          prosesQrText(decodedText);
+          prosesQrText(decodedText, "kamera");
         },
         function(errorMessage) {
           // Diabaikan agar layar tidak penuh error saat kamera mencari QR.
@@ -394,43 +563,55 @@
       .then(function() {
         btnStart.innerText = "Kamera Aktif";
         btnStop.disabled = false;
-
+  
         const hasilBox = document.getElementById("hasilScan");
         hasilBox.className = "result warning";
         hasilBox.innerHTML = "Kamera aktif. Arahkan kamera ke QR Code.";
+  
+        tampilkanHasilUtama(
+          "peringatan",
+          "📷 Kamera Aktif",
+          "Arahkan kamera ke QR Code."
+        );
       })
       .catch(function(error) {
         btnStart.disabled = false;
         btnStart.innerText = "Mulai Kamera";
         btnStop.disabled = true;
-
+  
         tampilkanError(
           "Gagal membuka kamera. Detail: " +
           (error && error.message ? error.message : error)
         );
       });
     }
-
+  
     function hentikanKamera() {
       const btnStart = document.getElementById("btnStartCamera");
       const btnStop = document.getElementById("btnStopCamera");
-
+  
       if (!html5QrCode) {
         return;
       }
-
+  
       html5QrCode.stop()
         .then(function() {
           html5QrCode.clear();
           html5QrCode = null;
-
+  
           btnStart.disabled = false;
           btnStart.innerText = "Mulai Kamera";
           btnStop.disabled = true;
-
+  
           const hasilBox = document.getElementById("hasilScan");
           hasilBox.className = "result warning";
           hasilBox.innerHTML = "Kamera dihentikan.";
+  
+          tampilkanHasilUtama(
+            "peringatan",
+            "📷 Kamera Dihentikan",
+            "Scanner kamera sedang tidak aktif."
+          );
         })
         .catch(function(error) {
           tampilkanError(
@@ -439,7 +620,7 @@
           );
         });
     }
-
+  
     function escapeHtml(text) {
       return String(text)
         .replace(/&/g, "&amp;")
