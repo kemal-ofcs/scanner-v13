@@ -244,6 +244,30 @@
     .hasil-utama.proses .hasil-judul {
       color: #1d4ed8;
     }
+
+        .login-box {
+      margin-bottom: 22px;
+      padding: 18px;
+      border-radius: 16px;
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+    }
+
+    .login-info {
+      display: none;
+      margin-bottom: 18px;
+      padding: 14px;
+      border-radius: 14px;
+      background: #e8f5e9;
+      border: 1px solid #c8e6c9;
+      color: #1b5e20;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .scanner-area {
+      display: none;
+    }
   </style>
 </head>
 
@@ -253,6 +277,38 @@
     <div class="subtitle">Sistem Absensi QR Code v1.3</div>
     <span class="badge">External Scanner</span>
 
+    <div id="loginBox" class="login-box">
+      <div class="section-title">Login Operator Scanner</div>
+    
+      <label for="usernameOperator">Username</label>
+      <input
+        type="text"
+        id="usernameOperator"
+        placeholder="Masukkan username operator"
+        autocomplete="username"
+      >
+    
+      <label for="passwordOperator">Password</label>
+      <input
+        type="password"
+        id="passwordOperator"
+        placeholder="Masukkan password"
+        autocomplete="current-password"
+      >
+    
+      <button id="btnLoginOperator" onclick="loginOperator()">
+        Login Operator
+      </button>
+    
+      <div class="small">
+        Kamera scanner hanya bisa dibuka setelah operator berhasil login.
+      </div>
+    </div>
+    
+    <div id="loginInfo" class="login-info"></div>
+    
+    <div id="scannerArea" class="scanner-area">
+    
     <div class="section-title">Scan QR dengan Kamera</div>
 
     <div id="reader"></div>
@@ -301,6 +357,8 @@
       Validasi tetap dilakukan oleh Google Apps Script.
     </div>
 
+  </div>
+
     <div class="footer">
       Kemal Office Studio · Secure Scanner Mode v1.3
     </div>
@@ -315,6 +373,7 @@
     let waktuScanTerakhir = 0;
     let jedaScanMs = 3000;
     let callbackCounter = 0;
+    let operatorLogin = null;
   
     function tampilkanLoading(pesan) {
       const hasilBox = document.getElementById("hasilScan");
@@ -412,13 +471,107 @@
         block: "start"
       });
     }
+
+    function loginOperator() {
+      const username = document.getElementById("usernameOperator").value.trim();
+      const password = document.getElementById("passwordOperator").value.trim();
+      const btnLogin = document.getElementById("btnLoginOperator");
+    
+      if (!username || !password) {
+        tampilkanHasilUtama(
+          "gagal",
+          "❌ Login Gagal",
+          "Username dan password wajib diisi."
+        );
+        return;
+      }
+    
+      btnLogin.disabled = true;
+      btnLogin.innerText = "Memproses Login...";
+    
+      tampilkanHasilUtama(
+        "proses",
+        "🔐 Memproses Login",
+        "Sedang memeriksa data operator..."
+      );
+    
+      panggilApiLoginScanner(username, password)
+        .then(function(hasil) {
+          if (!hasil || hasil.sukses !== true) {
+            tampilkanHasilUtama(
+              "gagal",
+              "❌ Login Gagal",
+              hasil && hasil.pesan ? hasil.pesan : "Login gagal."
+            );
+    
+            btnLogin.disabled = false;
+            btnLogin.innerText = "Login Operator";
+            return;
+          }
+    
+          operatorLogin = hasil;
+    
+          localStorage.setItem("scanner_operator_login", JSON.stringify({
+            operator_id: hasil.operator_id,
+            username: hasil.username,
+            nama_operator: hasil.nama_operator,
+            role: hasil.role,
+            login_time: new Date().toISOString()
+          }));
+    
+          document.getElementById("loginBox").style.display = "none";
+    
+          const loginInfo = document.getElementById("loginInfo");
+          loginInfo.style.display = "block";
+          loginInfo.innerHTML =
+            "<b>Operator login:</b> " + escapeHtml(hasil.nama_operator) + "<br>" +
+            "<b>Role:</b> " + escapeHtml(hasil.role) + "<br>" +
+            "<b>Status:</b> Aktif";
+    
+          document.getElementById("scannerArea").style.display = "block";
+    
+          tampilkanHasilUtama(
+            "sukses",
+            "✅ Login Berhasil",
+            "Selamat datang, " + hasil.nama_operator + ". Scanner siap digunakan."
+          );
+        })
+        .catch(function(error) {
+          tampilkanHasilUtama(
+            "gagal",
+            "❌ Login Error",
+            error.message || String(error)
+          );
+    
+          btnLogin.disabled = false;
+          btnLogin.innerText = "Login Operator";
+        });
+    }
   
     function prosesScanManual() {
+      if (!operatorLogin) {
+        tampilkanHasilUtama(
+          "gagal",
+          "❌ Akses Ditolak",
+          "Silakan login operator terlebih dahulu sebelum scan manual."
+        );
+        return;
+      }
+    
       const qrText = document.getElementById("qrText").value.trim();
       prosesQrText(qrText, "manual");
     }
   
     function prosesQrText(qrText, sumberInput) {
+      if (!operatorLogin) {
+        tampilkanHasilUtama(
+          "gagal",
+          "❌ Akses Ditolak",
+          "Silakan login operator terlebih dahulu sebelum melakukan scan."
+        );
+        return;
+      }
+    
       qrText = String(qrText || "").trim();
   
       if (!qrText) {
@@ -524,8 +677,70 @@
         document.body.appendChild(script);
       });
     }
+
+    function panggilApiLoginScanner(username, password) {
+      return new Promise(function(resolve, reject) {
+        if (!WEB_APP_URL || WEB_APP_URL.indexOf("ISI_WEB_APP_URL") !== -1) {
+          reject(new Error("WEB_APP_URL belum diisi."));
+          return;
+        }
+    
+        callbackCounter++;
+        const callbackName = "loginCallback_" + Date.now() + "_" + callbackCounter;
+    
+        const script = document.createElement("script");
+        script.id = callbackName;
+    
+        const timeout = setTimeout(function() {
+          cleanup();
+          reject(new Error("Server terlalu lama merespons saat login."));
+        }, 15000);
+    
+        function cleanup() {
+          clearTimeout(timeout);
+    
+          if (window[callbackName]) {
+            delete window[callbackName];
+          }
+    
+          if (script && script.parentNode) {
+            script.parentNode.removeChild(script);
+          }
+        }
+    
+        window[callbackName] = function(hasil) {
+          cleanup();
+          resolve(hasil);
+        };
+    
+        const url =
+          WEB_APP_URL +
+          "?action=login_scanner" +
+          "&username=" + encodeURIComponent(username) +
+          "&password=" + encodeURIComponent(password) +
+          "&callback=" + encodeURIComponent(callbackName);
+    
+        script.src = url;
+    
+        script.onerror = function() {
+          cleanup();
+          reject(new Error("Gagal menghubungi Apps Script saat login."));
+        };
+    
+        document.body.appendChild(script);
+      });
+    }
   
     function mulaiKamera() {
+      if (!operatorLogin) {
+        tampilkanHasilUtama(
+          "gagal",
+          "❌ Akses Ditolak",
+          "Silakan login operator terlebih dahulu sebelum membuka kamera."
+        );
+        return;
+      }
+    
       const btnStart = document.getElementById("btnStartCamera");
       const btnStop = document.getElementById("btnStopCamera");
   
